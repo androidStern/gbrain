@@ -20,6 +20,7 @@ export type TouchpointKind =
 
 export type Implementation =
   | 'native-openai'
+  | 'native-openai-codex'
   | 'native-google'
   | 'native-anthropic'
   | 'openai-compatible';

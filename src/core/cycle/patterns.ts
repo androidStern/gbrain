@@ -25,6 +25,7 @@ import type { PhaseResult, PhaseError } from '../cycle.ts';
 import { MinionQueue } from '../minions/queue.ts';
 import { waitForCompletion, TimeoutError } from '../minions/wait-for-completion.ts';
 import type { MinionJobInput, SubagentHandlerData } from '../minions/types.ts';
+import { classifyCapabilities } from '../ai/capabilities.ts';
 import { serializeMarkdown } from '../markdown.ts';
 import type { Page, PageType } from '../types.ts';
 
@@ -63,9 +64,9 @@ export async function runPhasePatterns(
       });
     }
 
-    // Submit one subagent for pattern detection.
-    if (!process.env.ANTHROPIC_API_KEY) {
-      return skipped('no_api_key', 'ANTHROPIC_API_KEY unset; pattern detection skipped');
+    const capability = classifyCapabilities(config.model);
+    if (capability === 'unknown' || capability === 'unusable:no_tools') {
+      return skipped('model_unavailable', `pattern model cannot run a tool loop: ${config.model}`);
     }
 
     const allowedSlugPrefixes = await loadAllowedSlugPrefixes();

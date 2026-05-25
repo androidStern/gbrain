@@ -29,6 +29,8 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { z } from 'zod';
+import { createOpenAICodexProviderOptions, hasOpenAICodexAuthStore } from './openai-codex-auth.ts';
+import { wrapOpenAICodexLanguageModel } from './openai-codex-model.ts';
 
 import {
   BudgetTracker,
@@ -747,6 +749,10 @@ export function isAvailable(touchpoint: TouchpointKind, modelOverride?: string):
     const touchpointConfig = recipe.touchpoints[touchpoint as 'expansion' | 'chat' | 'reranker'];
     if (!touchpointConfig) return false;
 
+    if (recipe.id === 'openai-codex') {
+      return hasOpenAICodexAuthStore(_config!.env);
+    }
+
     // For openai-compatible without auth requirements (Ollama local), treat as always-available.
     const required = recipe.auth_env?.required ?? [];
     if (required.length === 0) return true;
@@ -1085,6 +1091,11 @@ function instantiateEmbedding(recipe: Recipe, modelId: string, cfg: AIGatewayCon
         ? (client as any).textEmbeddingModel(modelId)
         : (client as any).embedding(modelId);
     }
+    case 'native-openai-codex':
+      throw new AIConfigError(
+        'OpenAI Codex OAuth does not provide embeddings. Keep embedding_model on openai:text-embedding-3-large or another embedding provider.',
+        recipe.setup_hint,
+      );
     case 'native-google': {
       const apiKey = cfg.env.GOOGLE_GENERATIVE_AI_API_KEY;
       if (!apiKey) throw new AIConfigError(
@@ -1966,20 +1977,25 @@ async function resolveExpansionProvider(modelStr: string): Promise<{ model: any;
   const cfg = requireConfig();
 
   const cacheKey = `exp:${recipe.id}:${parsed.modelId}:${cfg.base_urls?.[recipe.id] ?? ''}`;
-  const cached = _modelCache.get(cacheKey);
+  const cacheable = recipe.implementation !== 'native-openai-codex';
+  const cached = cacheable ? _modelCache.get(cacheKey) : undefined;
   if (cached) return { model: cached, recipe, modelId: parsed.modelId };
 
-  const model = instantiateExpansion(recipe, parsed.modelId, cfg);
-  _modelCache.set(cacheKey, model);
+  const model = await instantiateExpansion(recipe, parsed.modelId, cfg);
+  if (cacheable) _modelCache.set(cacheKey, model);
   return { model, recipe, modelId: parsed.modelId };
 }
 
-function instantiateExpansion(recipe: Recipe, modelId: string, cfg: AIGatewayConfig): any {
+async function instantiateExpansion(recipe: Recipe, modelId: string, cfg: AIGatewayConfig): Promise<any> {
   switch (recipe.implementation) {
     case 'native-openai': {
       const apiKey = cfg.env.OPENAI_API_KEY;
       if (!apiKey) throw new AIConfigError(`OpenAI expansion requires OPENAI_API_KEY.`, recipe.setup_hint);
       return createOpenAI({ apiKey }).languageModel(modelId);
+    }
+    case 'native-openai-codex': {
+      const client = createOpenAI(await createOpenAICodexProviderOptions(cfg.env));
+      return wrapOpenAICodexLanguageModel(client.languageModel(modelId));
     }
     case 'native-google': {
       const apiKey = cfg.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -2211,20 +2227,25 @@ async function resolveChatProvider(modelStr: string): Promise<{ model: any; reci
   const cfg = requireConfig();
 
   const cacheKey = `chat:${recipe.id}:${parsed.modelId}:${cfg.base_urls?.[recipe.id] ?? ''}`;
-  const cached = _modelCache.get(cacheKey);
+  const cacheable = recipe.implementation !== 'native-openai-codex';
+  const cached = cacheable ? _modelCache.get(cacheKey) : undefined;
   if (cached) return { model: cached, recipe, modelId: parsed.modelId };
 
-  const model = instantiateChat(recipe, parsed.modelId, cfg);
-  _modelCache.set(cacheKey, model);
+  const model = await instantiateChat(recipe, parsed.modelId, cfg);
+  if (cacheable) _modelCache.set(cacheKey, model);
   return { model, recipe, modelId: parsed.modelId };
 }
 
-function instantiateChat(recipe: Recipe, modelId: string, cfg: AIGatewayConfig): any {
+async function instantiateChat(recipe: Recipe, modelId: string, cfg: AIGatewayConfig): Promise<any> {
   switch (recipe.implementation) {
     case 'native-openai': {
       const apiKey = cfg.env.OPENAI_API_KEY;
       if (!apiKey) throw new AIConfigError(`OpenAI chat requires OPENAI_API_KEY.`, recipe.setup_hint);
       return createOpenAI({ apiKey }).languageModel(modelId);
+    }
+    case 'native-openai-codex': {
+      const client = createOpenAI(await createOpenAICodexProviderOptions(cfg.env));
+      return wrapOpenAICodexLanguageModel(client.languageModel(modelId));
     }
     case 'native-google': {
       const apiKey = cfg.env.GOOGLE_GENERATIVE_AI_API_KEY;
@@ -2365,6 +2386,9 @@ export async function chat(opts: ChatOpts): Promise<ChatResult> {
   const providerOptions: Record<string, any> = {};
   if (useCache) {
     providerOptions.anthropic = { cacheControl: { type: 'ephemeral' } };
+  }
+  if (recipe.id === 'openai-codex') {
+    providerOptions.openai = { ...(providerOptions.openai ?? {}), store: false };
   }
 
   let _budgetRecorded = false;

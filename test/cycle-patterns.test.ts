@@ -39,9 +39,10 @@ describe('patterns phase wiring', () => {
     expect(patternsSrc).toContain("tool_name = 'brain_put_page'");
   });
 
-  test('skips when ANTHROPIC_API_KEY missing', () => {
-    expect(patternsSrc).toContain('ANTHROPIC_API_KEY');
-    expect(patternsSrc).toContain('no_api_key');
+  test('uses provider capability checks instead of an Anthropic-only key gate', () => {
+    expect(patternsSrc).toContain('classifyCapabilities');
+    expect(patternsSrc).not.toContain('ANTHROPIC_API_KEY');
+    expect(patternsSrc).not.toContain('no_api_key');
   });
 
   test('skips when reflections below min_evidence', () => {

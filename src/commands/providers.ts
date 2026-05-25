@@ -11,6 +11,7 @@ import { probeOllama, probeLMStudio } from '../core/ai/probes.ts';
 import { loadConfig } from '../core/config.ts';
 import { AIConfigError, AITransientError } from '../core/ai/errors.ts';
 import type { Recipe } from '../core/ai/types.ts';
+import { hasOpenAICodexAuthStore } from '../core/ai/openai-codex-auth.ts';
 
 const SCHEMA_VERSION = 1;
 
@@ -45,6 +46,10 @@ function configureFromEnv(): void {
 }
 
 export function envReady(recipe: Recipe, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (recipe.id === 'openai-codex') {
+    if (env !== process.env && !env.HERMES_HOME && !env.HOME) return false;
+    return hasOpenAICodexAuthStore(env);
+  }
   const required = recipe.auth_env?.required ?? [];
   if (required.length === 0) return true; // e.g. local Ollama
   return required.every(k => !!env[k]);
